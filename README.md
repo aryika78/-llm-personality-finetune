@@ -15,14 +15,13 @@ Build a model that mirrors a specific speaker's natural Hinglish communication s
 
 ### 1. Data Collection
 - WhisperX transcription + speaker diarization on podcast audio
-- YouTube subtitle extraction
 - Blog content scraping
 
 ### 2. Data Cleaning (`build_clean_dataset_v2.py`)
-- Filters garbled/repeated transcription artifacts
-- Merges consecutive speaker turns
-- Extracts target speaker's speech with preceding context as question-answer pairs
-- Deduplication across all sources
+- Filters garbled/repeated transcription artifacts using unique word ratio and phrase repetition checks
+- Merges consecutive speaker turns into single responses
+- Extracts target speaker's speech with full preceding context
+- Skips pairs with no meaningful context
 
 ### 3. Training (`raj_finetune_notebook.ipynb`)
 - Model: `Qwen/Qwen2.5-7B-Instruct`
@@ -30,7 +29,7 @@ Build a model that mirrors a specific speaker's natural Hinglish communication s
 - 3 epochs, lr=2e-4, bf16, adamw_8bit optimizer
 - Runs on Kaggle via CLI push
 
-## Data Sources (6 transcripts)
+## Data Sources (6 transcripts + blogs)
 | Episode Type | Speaker Role | Script |
 |---|---|---|
 | Interview ep 1 | Interviewer | English |
@@ -40,19 +39,16 @@ Build a model that mirrors a specific speaker's natural Hinglish communication s
 | Guest appearance 1 | Guest | Devanagari + English |
 | Guest appearance 2 | Guest | Devanagari + English |
 
-## Results (v5 — 103 pairs)
+## Results (150 training pairs)
 - Training loss: 2.78 → 1.41 (3 epochs)
 - Model picks up Hinglish code-switching from limited data
 - Captures interviewer style (probing questions, direct opinions)
-- Needs more data (500-1000+ pairs) for consistent personality
 
 ## Key Files
 | File | Purpose |
 |---|---|
-| `build_clean_dataset_v2.py` | Final dataset builder |
-| `raj_finetune_notebook.ipynb` | Kaggle training notebook |
-| `extract_new_transcripts.py` | Transcript extraction |
-| `parse_subs.py` | YouTube subtitle parser |
+| `build_clean_dataset_v2.py` | Dataset builder — extracts and cleans training pairs from transcripts |
+| `raj_finetune_notebook.ipynb` | Kaggle training notebook — QLoRA fine-tuning + inference |
 
 ## Tech Stack
 - Python, HuggingFace Transformers, PEFT, TRL, BitsAndBytes

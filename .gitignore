@@ -1,8 +1,5 @@
 # Training data (copyright + large files)
 *.json
-!notebook-metadata.json
-!kernel-metadata.json
-!kaggle_upload/dataset-metadata.json
 
 # Raw audio and subtitles
 raw_audio/

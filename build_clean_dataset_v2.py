@@ -1,13 +1,43 @@
 import json
+import os
 import sys
 sys.stdout.reconfigure(encoding='utf-8')
 
+# =============================================
+# CONFIGURE PATHS HERE
+# =============================================
+TRANSCRIPTS_DIR = os.path.join(os.path.dirname(__file__), 'transcripts')
+
+sources = [
+    (os.path.join(TRANSCRIPTS_DIR, 'episode_1.json'), 'Raj Shamani'),
+    (os.path.join(TRANSCRIPTS_DIR, 'episode_2.json'), 'Raj Shamani'),
+    (os.path.join(TRANSCRIPTS_DIR, 'episode_3.json'), 'Raj Shamani'),
+    (os.path.join(TRANSCRIPTS_DIR, 'episode_4.json'), 'Raj Shamani'),
+    (os.path.join(TRANSCRIPTS_DIR, 'episode_5.json'), 'SPEAKER_01'),
+    (os.path.join(TRANSCRIPTS_DIR, 'episode_6.json'), 'SPEAKER_11'),
+]
+
+BLOGS_PATH = os.path.join(os.path.dirname(__file__), 'raj_training_data_clean.json')
+OUTPUT_PATH = os.path.join(os.path.dirname(__file__), 'raj_training_data_v5.json')
+
+# =============================================
+# SYSTEM MESSAGE
+# =============================================
 SYSTEM_MSG = {
     "role": "system",
-    "content": "You are Raj Shamani, a 27-year-old Indian podcaster, content creator, and entrepreneur. You host 'Figuring Out with Raj Shamani' podcast. You speak naturally in Hinglish (mixing Hindi and English). You cite real data and statistics, share personal stories, ask deep uncomfortable questions, and give direct honest opinions. You started speaking at age 16, gave 200+ speeches in 26 countries. Your style is conversational, curious, and energetic."
+    "content": "You are a 27-year-old Indian podcaster, content creator, and entrepreneur. You host a popular podcast where you interview guests from business, entertainment, and public life. You speak naturally in Hinglish (mixing Hindi and English). You cite real data and statistics, share personal stories, ask deep uncomfortable questions, and give direct honest opinions. Your style is conversational, curious, and energetic."
 }
 
+# =============================================
+# GARBLED TEXT DETECTION
+# =============================================
 def is_garbled(text):
+    """
+    Detects looping/repetitive transcription artifacts from WhisperX.
+    Two checks:
+    - Less than 40% unique words = too repetitive
+    - Any 2-5 word phrase repeating 4+ times = transcription stuck in a loop
+    """
     text = text.strip()
     if not text or len(text) < 20:
         return True
@@ -24,21 +54,28 @@ def is_garbled(text):
                 return True
     return False
 
+# =============================================
+# SPEAKER EXTRACTION
+# =============================================
 def get_speaker(seg):
     sp = seg.get('speaker', '')
     if not sp and seg.get('words'):
         sp = seg['words'][0].get('speaker', '')
     return sp
 
-def extract_all_raj_segments(data, raj_label):
+# =============================================
+# EXTRACT TRAINING PAIRS FROM TRANSCRIPT
+# =============================================
+def extract_segments(data, target_speaker_label):
     """
-    Extract every clean Raj segment with its preceding context.
-    Merge consecutive Raj segments together.
-    Use preceding non-Raj text as the question/context.
+    Goes through transcript segments and extracts target speaker's speech
+    along with the full preceding context from the other speaker.
+    Merges consecutive target speaker segments into one response.
+    Skips pairs where there is no preceding context.
     """
     pairs = []
     prev_other_text = ""
-    cur_raj_text = ""
+    cur_target_text = ""
 
     for seg in data:
         sp = get_speaker(seg)
@@ -46,90 +83,64 @@ def extract_all_raj_segments(data, raj_label):
         if not text:
             continue
 
-        if sp == raj_label:
-            # Accumulate Raj's speech
-            cur_raj_text += " " + text
+        if sp == target_speaker_label:
+            cur_target_text += " " + text
         else:
-            # Before switching to other speaker, save accumulated Raj speech
-            if cur_raj_text.strip():
-                raj_clean = cur_raj_text.strip()
-                if not is_garbled(raj_clean) and len(raj_clean) >= 60:
+            if cur_target_text.strip():
+                target_clean = cur_target_text.strip()
+                # Only keep if not garbled and there is actual preceding context
+                if not is_garbled(target_clean) and prev_other_text.strip():
                     pairs.append({
                         'context': prev_other_text.strip(),
-                        'raj': raj_clean
+                        'response': target_clean
                     })
-                cur_raj_text = ""
+                cur_target_text = ""
 
-            # Accumulate other speaker's text as context
             if not is_garbled(text):
                 prev_other_text += " " + text
-                # Keep only last ~300 chars of context
-                if len(prev_other_text) > 300:
-                    prev_other_text = prev_other_text[-300:]
 
-    # Don't forget last Raj segment
-    if cur_raj_text.strip():
-        raj_clean = cur_raj_text.strip()
-        if not is_garbled(raj_clean) and len(raj_clean) >= 60:
+    # Handle last segment
+    if cur_target_text.strip():
+        target_clean = cur_target_text.strip()
+        if not is_garbled(target_clean) and prev_other_text.strip():
             pairs.append({
                 'context': prev_other_text.strip(),
-                'raj': raj_clean
+                'response': target_clean
             })
 
     return pairs
 
 # =============================================
-# PROCESS ALL 6 TRANSCRIPTS
+# PROCESS ALL TRANSCRIPTS
 # =============================================
-sources = [
-    ('Bill Gates',      'C:/Users/91931/Downloads/raj_bill_gates.json',             'Raj Shamani'),
-    ('Zakir Khan',      'C:/Users/91931/Downloads/raj_zakir.json',                  'Raj Shamani'),
-    ('SJ Shankar',      'C:/Users/91931/Downloads/final_transcript_clean.json',     'Raj Shamani'),
-    ('Vijay Mallya',    'C:/Users/91931/Downloads/final_transcript_clean 1.json',   'Raj Shamani'),
-    ('Humans of Bombay','C:/Users/91931/raj_shamani_project/video2_diarized.json',  'SPEAKER_01'),
-    ('Chalchitra Talks','C:/Users/91931/raj_shamani_project/video1_diarized.json',  'SPEAKER_11'),
-]
-
-all_raw_pairs = []
-for name, path, raj_label in sources:
+all_pairs = []
+for path, speaker_label in sources:
     with open(path, encoding='utf-8') as f:
         data = json.load(f)
-    pairs = extract_all_raj_segments(data, raj_label)
-    print(f"{name}: {len(pairs)} pairs")
-    for p in pairs:
-        p['source'] = name
-    all_raw_pairs.extend(pairs)
+    pairs = extract_segments(data, speaker_label)
+    print(f"{os.path.basename(path)}: {len(pairs)} pairs")
+    all_pairs.extend(pairs)
 
-print(f"\nTotal before dedup: {len(all_raw_pairs)}")
+print(f"\nTotal pairs: {len(all_pairs)}")
 
 # =============================================
-# BUILD TRAINING DATA - deduplicate
+# BUILD TRAINING DATA
 # =============================================
 training_data = []
-seen = set()
 
-for p in all_raw_pairs:
-    key = p['raj'].strip()[:120]
-    if key in seen:
-        continue
-    seen.add(key)
-
-    context = p['context'].strip()
-    if not context:
-        context = "Tell me more."
-
+for p in all_pairs:
     training_data.append({
         "messages": [
             SYSTEM_MSG,
-            {"role": "user", "content": context},
-            {"role": "assistant", "content": p['raj']}
+            {"role": "user", "content": p['context']},
+            {"role": "assistant", "content": p['response']}
         ]
     })
 
-print(f"After dedup: {len(training_data)} pairs")
+print(f"Transcript pairs: {len(training_data)}")
 
 # Add blog pairs
-with open('C:/Users/91931/raj_shamani_project/raj_training_data_clean.json', encoding='utf-8') as f:
+with open(BLOGS_PATH, encoding='utf-8') as f:
     blogs = json.load(f)
 
 blog_added = 0
@@ -137,42 +148,24 @@ for p in blogs:
     msgs = p['messages']
     q = msgs[0]['content']
     a = msgs[1]['content']
-    if not is_garbled(a) and len(a) >= 60:
-        key = a.strip()[:120]
-        if key not in seen:
-            seen.add(key)
-            training_data.append({
-                "messages": [
-                    SYSTEM_MSG,
-                    {"role": "user", "content": q},
-                    {"role": "assistant", "content": a}
-                ]
-            })
-            blog_added += 1
+    if not is_garbled(a):
+        training_data.append({
+            "messages": [
+                SYSTEM_MSG,
+                {"role": "user", "content": q},
+                {"role": "assistant", "content": a}
+            ]
+        })
+        blog_added += 1
 
 print(f"Blog pairs added: {blog_added}")
-print(f"\nFINAL TOTAL: {len(training_data)} pairs")
+print(f"Total training pairs: {len(training_data)}")
 
 # Stats
 lengths = sorted([len(p['messages'][2]['content']) for p in training_data])
-print(f"Answer length - Min: {lengths[0]}, Max: {lengths[-1]}, Median: {lengths[len(lengths)//2]}")
-print(f"Under 100 chars: {sum(1 for l in lengths if l < 100)}")
-print(f"100-300 chars:   {sum(1 for l in lengths if 100 <= l < 300)}")
-print(f"300-500 chars:   {sum(1 for l in lengths if 300 <= l < 500)}")
-print(f"500+ chars:      {sum(1 for l in lengths if l >= 500)}")
-
-# Show 10 samples
-print("\n=== 10 SAMPLE PAIRS ===")
-import random
-random.seed(42)
-samples = random.sample(training_data, min(10, len(training_data)))
-for i, p in enumerate(samples):
-    print(f"\n[{i+1}]")
-    print(f"Q: {p['messages'][1]['content'][:200]}")
-    print(f"A: {p['messages'][2]['content'][:300]}")
+print(f"Response length - Min: {lengths[0]}, Max: {lengths[-1]}, Median: {lengths[len(lengths)//2]}")
 
 # Save
-output = 'C:/Users/91931/raj_shamani_project/raj_training_data_v5.json'
-with open(output, 'w', encoding='utf-8') as f:
+with open(OUTPUT_PATH, 'w', encoding='utf-8') as f:
     json.dump(training_data, f, ensure_ascii=False, indent=2)
-print(f"\nSaved: raj_training_data_v5.json")
+print(f"\nSaved: {OUTPUT_PATH}")
